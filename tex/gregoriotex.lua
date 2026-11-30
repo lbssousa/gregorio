@@ -877,6 +877,7 @@ local score_state = {
     },
     flag = {
       'gre@noteadditionalspacelinestext', 'gre@staffdimensions@zeroed',
+      'gre@annotationfollowsinitial',
     },
   },
 }
@@ -1086,6 +1087,27 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
   local annotation_correction = 0
   if staff_zeroed and info.has_blnabc and info.has_nabc then
     annotation_correction = -get_per_line_space('belowlinesnabcheight')
+  elseif info.has_blnabc and not staff_zeroed
+      and score_state.flag('gre@annotationfollowsinitial') then
+    -- The annotation is placed relative to the top line of the staff, the
+    -- initial relative to the lyrics.  The below-lines NABC pushes the lyrics
+    -- and the initial down (lyrics_lower), but not the annotation above the
+    -- initial, which then ends up farther from it.  With
+    -- \gresetannotationbelowlinesnabc{initial}, lower the annotation by what
+    -- the below-lines NABC adds to lyrics_lower, so that it keeps the
+    -- distance to the initial it has without below-lines NABC.  Only on a
+    -- line that has an initial: an annotation on its own stays with the staff.
+    local function has_initial(head)
+      for n in traverse(head) do
+        if has_attribute(n, part_attr) == part_initial then return true end
+        if n.id == hlist and has_initial(n.head) then return true end
+      end
+      return false
+    end
+    local blnabc_delta = lyrics_lower - (extra_space_lines_text + additional_bottom_space)
+    if blnabc_delta > 0 and has_initial(line.head) then
+      annotation_correction = -blnabc_delta
+    end
   end
 
   -- Recursively traverse the tree, shifting parts up or down. The notes stay put for now.
