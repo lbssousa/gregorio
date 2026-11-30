@@ -1200,6 +1200,7 @@ end
 local function process_score_list(head)
   --dump_nodes(head)
   gregoriotex.scan_syllables(head)
+  gregoriotex.nabc_bracket_heights()
   gregoriotex.syllable_spacing()
   gregoriotex.syllable_clearing()
   gregoriotex.syllable_rewriting()
