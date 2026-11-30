@@ -29,6 +29,8 @@ local debugmessage = gregoriotex.module.debugmessage
 
 local has_attribute = node.has_attribute
 local hlist = node.id('hlist')
+local vlist = node.id('vlist')
+local rule = node.id('rule')
 local glue = node.id('glue')
 local kern = node.id('kern')
 local temp = node.id('temp')
@@ -461,9 +463,52 @@ local nabc_voices = {'nabc', 'blnabc'}
 --- @param syl table The syllable.
 --- @param voice string The NABC voice ('nabc' or 'blnabc').
 --- @return int The right edge, in sp (usually negative).
+--- Find how far the ink of the NABC bracket glyphs in a NABC box reaches,
+--- relative to the beginning of the box's content.  The bracket glyphs
+--- (ob, cb) have no advance width, so their ink is not seen by
+--- node.dimensions; they carry its extent as an attribute
+--- (\gre@attr@nabc@obreach, \gre@attr@nabc@cbreach, set in gregoriotex-nabc.lua).
+--- @param box node The (zero-width) box holding the neumes of one voice.
+--- @return int|nil The leftmost point reached by an opening bracket, or nil.
+--- @return int|nil The rightmost point reached by a closing bracket, or nil.
+local function get_nabc_bracket_reach(box)
+  local ob_attr = luatexbase.attributes['gre@attr@nabc@obreach']
+  local cb_attr = luatexbase.attributes['gre@attr@nabc@cbreach']
+  if not ob_attr or not cb_attr then return nil, nil end
+  local left, right
+  local function walk(head, x, parent)
+    local n = head
+    while n do
+      if n.id == glyph then
+        local a = has_attribute(n, ob_attr)
+        if a and a > 0 and (not left or x - a < left) then left = x - a end
+        a = has_attribute(n, cb_attr)
+        if a and a > 0 and (not right or x + a > right) then right = x + a end
+        x = x + n.width
+      elseif n.id == hlist then
+        if n.head then walk(n.head, x, n) end
+        x = x + n.width
+      elseif n.id == vlist or n.id == rule then
+        x = x + n.width
+      elseif n.id == kern then
+        x = x + n.kern
+      elseif n.id == glue then
+        x = x + node.effective_glue(n, parent)
+      end
+      n = n.next
+    end
+  end
+  walk(box.head, 0, box)
+  return left, right
+end
+
 local function get_nabc_end(syl, voice)
   local box = syl[voice]
-  return node.dimensions(box.head) - node.dimensions(box.next, syl.last.next)
+  local content_end = node.dimensions(box.head)
+  -- A closing bracket may reach beyond the advance width of the neumes.
+  local _, cb_end = get_nabc_bracket_reach(box)
+  if cb_end and cb_end > content_end then content_end = cb_end end
+  return content_end - node.dimensions(box.next, syl.last.next)
 end
 
 --- Get the left edge of a syllable's NABC neumes, relative to the beginning of the syllable.
@@ -471,7 +516,12 @@ end
 --- @param voice string The NABC voice ('nabc' or 'blnabc').
 --- @return int The left edge, in sp.
 local function get_nabc_begin(syl, voice)
-  return node.dimensions(syl.first, syl[voice])
+  local box = syl[voice]
+  local begin = node.dimensions(syl.first, box)
+  -- An opening bracket may reach to the left of the neumes' anchor.
+  local ob_begin = get_nabc_bracket_reach(box)
+  if ob_begin and ob_begin < 0 then begin = begin + ob_begin end
+  return begin
 end
 
 --- Compute how far the end of a bar syllable must be shifted so that the

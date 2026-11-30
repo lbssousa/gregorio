@@ -242,6 +242,17 @@
   \@ifnextchar[{\gre@setnabchalign@voice{#1}}{}%
 }%
 
+% See Command_Index_User.tex for documentation.
+% \gresetnabcbracketsep{<dimension>|natural}
+% Distance between the ink of a nabc bracket (ob, cb) and the ink of the
+% neume it encloses.  'natural' (the default) uses the font's own distance,
+% that of the opening bracket from its origin.  The setting is global.
+\def\gresetnabcbracketsep#1{%
+  \IfStrEq{#1}{natural}%
+    {\directlua{gregoriotex.set_nabc_bracket_sep(nil)}}%
+    {\directlua{gregoriotex.set_nabc_bracket_sep(\number\dimexpr#1\relax)}}%
+}%
+
 % Internal helpers for horizontal alignment (called from \gresetnabcalignment)
 \def\gre@setnabchalign@global[#1]{%
   \IfStrEqCase{#1}{%

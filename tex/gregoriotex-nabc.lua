@@ -84,12 +84,44 @@ local function gregallreadfont(fontname, font_id)
   -- access a non-existing glyph in order to force load the entire
   -- table.
   local ignored = fontdata.resources.unicodes['_this_is_hopefully_a_nonexistent_glyph_']
+  -- Ink extents, read from the glyph bounding boxes and converted from font
+  -- units to sp.  They place the bracket glyphs (ob, cb), which have no
+  -- advance width, at the same distance from the ink of the neumes on both
+  -- sides, whatever the side bearings of the neumes.
+  local descriptions = fontdata.shared and fontdata.shared.rawdata
+      and fontdata.shared.rawdata.descriptions
+  local inkfactor = fontdata.size / (fontdata.units or 1000)
   for key, value in pairs(fontdata.resources.unicodes) do
     local g = fontdata.characters[value]
     local name = key:gsub("B", ">"):gsub("N", "-"):gsub("E", "!"):gsub("T", "~")
     if g and (value >= 0xe400) and (value < 0xf000) then
       tab[name] = "\\char" .. value
       metrics[name] = { width = g.width, height = g.height, depth = (g.depth and g.depth or 0) }
+      local bb = descriptions and descriptions[value]
+          and descriptions[value].boundingbox
+      local m = metrics[name]
+      if bb then
+        -- Side bearings: blank space between the origin and the ink (lsb),
+        -- and between the ink and the advance width (rsb).
+        m.lsb = bb[1] * inkfactor
+        m.rsb = g.width - bb[3] * inkfactor
+      else
+        m.lsb, m.rsb = 0, 0
+      end
+      if name == "ob" or name == "cb" then
+        if bb then
+          -- ob: how far the ink reaches to the left of the glyph origin, and
+          -- the blank space between the end of the ink and the origin (the
+          -- font's own distance to the neume);
+          -- cb: how far the ink reaches to the right of the origin, and the
+          -- blank space between the origin and the start of the ink.
+          m.inkleft = math.max(0, -bb[1] * inkfactor)
+          m.inkright = math.max(0, bb[3] * inkfactor - g.width)
+          m.gap = (name == "ob") and -bb[3] * inkfactor or bb[1] * inkfactor
+        else
+          m.inkleft, m.inkright, m.gap = 0, 0, 0
+        end
+      end
     end
   end
   if fontname ~= "grelaon" then
@@ -149,7 +181,11 @@ end
 
 local gregallneumekinds = { vi = 1, pu = 1, ta = 1, gr = 1, cl = 1, un = 1, pv = 1, pe = 1, po = 1, to = 1, ci = 1, sc = 1, pf = 1, sf = 1, tr = 1,
   st = 1, ds = 1, ts = 1, tg = 1, bv = 1, tv = 1, pr = 1, pi = 1, vs = 1, ["or"] = 1, sa = 1, pq = 1, qi = 1, ql = 1, pt = 1,
-  un = 1, oc = 1, ni = 1 }
+  un = 1, oc = 1, ni = 1,
+  -- Opening and closing brackets around one or more neumes (same syntax as
+  -- the Nocturnale Romanum patch): written as neumes of their own, e.g.
+  -- "obpecb", or "ob/pe~" ... "cl-cb" across syllables.
+  ob = 1, cb = 1 }
 local gregalllskinds = { c = 1, t = 1, s = 1, l = 1, x = 1, ["+"] = 1, a = 1, al = 1, am = 1, b = 1, cm = 1, co = 1, cw = 1, d = 1, e = 1, eq = 1,
   ew = 1, f = 1, fid = 1, fr = 1, g = 1, h = 1, hp = 1, hn = 1, i = 1, im = 1, iv = 1, k = 1, lb = 1, lc = 1, len = 1,
   lm = 1, lp = 1, lt = 1, m = 1, md = 1, moll = 1, n = 1, nl = 1, nt = 1, p = 1, par = 1, pfec = 1, pm = 1, q = 1,
@@ -332,6 +368,48 @@ local add_spacing = function(str, len, idx, ret)
   return idx, ret
 end
 
+-- Distance between the ink of a bracket and the ink of the neume it encloses,
+-- in sp, or nil for the font's own distance (that of the opening bracket,
+-- ob, from its origin).  Set by \gresetnabcbracketsep.
+local nabc_bracket_sep = nil
+
+local function set_nabc_bracket_sep(sep)
+  nabc_bracket_sep = sep
+end
+
+local function bracket_sep(kind, scale)
+  return nabc_bracket_sep or gregallmetrics[kind].ob.gap * scale
+end
+
+local function sp(x)
+  return string.format("%.3f", x) .. 'sp'
+end
+
+-- A bracket glyph moved by #shift sp, with kerns that cancel out (the
+-- glyph has no advance width).  It carries, as an attribute, how far its ink
+-- reaches from its (moved) origin: to the left for ob, to the right for cb.
+-- get_nabc_begin and get_nabc_end, in gregoriotex-syllable.lua, use it to
+-- keep the neumes of neighbouring syllables clear of the brackets.
+local function nabc_bracket_glyph(kind, scale, which, shift)
+  local m = gregallmetrics[kind][which]
+  local reach = math.max(1, tex.round(
+      (which == "ob" and m.inkleft or m.inkright) * scale))
+  local glyph = '{\\gre@attr@nabc@' .. which .. 'reach=' .. reach .. '\\relax '
+      .. gregalltab[kind][which] .. '}'
+  if shift == 0 then return glyph end
+  return '\\kern ' .. sp(shift) .. glyph .. '\\kern ' .. sp(-shift)
+end
+
+-- NABC fonts already warned about having no bracket glyphs (ob/cb).
+local nabc_nobrackets_warned = {}
+local function nabc_warn_nobrackets(kind)
+  if not nabc_nobrackets_warned[kind] then
+    nabc_nobrackets_warned[kind] = true
+    texio.write_nl('GregorioTeX warning: NABC font "' .. kind
+        .. '" has no bracket glyphs (ob, cb); brackets are omitted.')
+  end
+end
+
 local gregallparse_neumes = function(str, kind, voice)
   -- The metrics of a NABC font are read once, at the size the font had when it
   -- was first loaded (see init_font), so every metric-derived raise and kern
@@ -340,11 +418,47 @@ local gregallparse_neumes = function(str, kind, voice)
   local len = str:len()
   local idx = 1
   local ret = ''
+  local is_neume_mode = (get_nabc_alignment(voice) == 'neume')
+  -- An opening bracket is held until the next neume is built, so that it
+  -- can be placed to the left of that neume's left significative letters.
+  local pending_ob = false
+  -- Explicit spacing written between a pending opening bracket and its
+  -- neume (e.g. "ob/pe~"), kept so that it stays between the two.
+  local pending_ob_spacing = ''
+  -- Whether something has already been emitted for this NABC string: only
+  -- the first neume sits at the note anchor, where left overflow matters.
+  local emitted_any = false
+  -- Right side bearing (sp) of the last neume emitted, for a closing
+  -- bracket after it; nil when there is none.
+  local last_rsb = nil
   idx, ret = add_spacing(str, len, idx, ret)
   while idx <= len do
     local err, bases, heights, ls, pp, su, lscount
     err, idx, bases, heights, ls, pp, su = gregallparse_neume (str, idx, len)
     if err == 1 then return ret .. "ERR" end
+    local bracket = (not bases[1]) and (bases[0] == "ob" or bases[0] == "cb") and bases[0]
+    if bracket and not gregalltab[kind][bracket] then
+      nabc_warn_nobrackets(kind)
+    elseif bracket == "ob" then
+      pending_ob = true
+      pending_ob_spacing = ''
+    elseif bracket == "cb" then
+      -- The closing bracket has no advance width, so it does not take part
+      -- in the alignment of the neume.  After a neume, it is moved so that
+      -- its ink lies at the bracket distance from the ink of the neume
+      -- (plus any explicit spacing written between them), whatever the
+      -- neume's right side bearing.
+      local shift = 0
+      if last_rsb then
+        shift = bracket_sep(kind, scale)
+            - (last_rsb + gregallmetrics[kind].cb.gap * scale)
+      end
+      ret = ret .. nabc_bracket_glyph(kind, scale, "cb", shift)
+      emitted_any = true
+      last_rsb = nil
+    end
+    if not bracket then
+    last_rsb = nil -- set again below if the neume is built
     local base = bases[0]
     local i = 1
     while bases[i] do
@@ -517,11 +631,73 @@ local gregallparse_neumes = function(str, kind, voice)
         -- Also set \gre@dimen@nabcleftoverflow so the TeX layer can
         -- reserve space at the note level and prevent overlap with the
         -- previous element.
-        local is_neume_mode = (get_nabc_alignment(voice) == 'neume')
-        if is_neume_mode and overflow_left > 0 then
-          local overflow_sp = string.format("%.3f", overflow_left * scale)
-          base = '\\global\\gre@dimen@nabcleftoverflow=' .. overflow_sp .. 'sp'
-              .. '\\kern -' .. overflow_sp .. 'sp' .. base
+        --
+        -- A pending opening bracket goes before the left significative
+        -- letters.  At the anchor in 'neume' mode it is left out of the
+        -- alignment like those letters: its ink width is added to the left
+        -- overflow (space reserved before the note) and the neume does not
+        -- move.  Otherwise (in 'full' mode, or after other neumes of the same
+        -- string) the bracket is part of the descriptor: a kern makes room
+        -- for its ink, which lies to the left of the glyph origin.
+        --
+        -- Ink margins of the neume as built: the left side bearing of its
+        -- leftmost glyph (left significative letters, else prepunctis, else
+        -- the basic glyph) and the right side bearing of its rightmost glyph
+        -- (right letters, else subpunctis, else the basic glyph).  The
+        -- brackets are placed against the ink, not the advance width.
+        local nm = gregallmetrics[kind]
+        local first_lsb, neume_rsb
+        for i = 0, lscount - 1 do
+          if ls[i] ~= '' then
+            local p = tonumber(ls[i]:sub(-1, -1))
+            local lm = nm[ls[i]:sub(1, -2)]
+            if p == 1 or p == 4 or p == 7 then
+              first_lsb = first_lsb and math.min(first_lsb, lm.lsb) or lm.lsb
+            elseif p == 3 or p == 6 or p == 9 then
+              neume_rsb = neume_rsb and math.min(neume_rsb, lm.rsb) or lm.rsb
+            end
+          end
+        end
+        if not first_lsb then
+          first_lsb = (pp ~= '' and nm[pp] or nm[r]).lsb
+        end
+        if not neume_rsb then
+          neume_rsb = (su ~= '' and nm[su] or nm[r]).rsb
+        end
+        last_rsb = neume_rsb * scale
+        --
+        -- The pending opening bracket is moved so that its ink lies at the
+        -- bracket distance from the ink of the neume (plus any explicit
+        -- spacing written between them).  obink: how far its ink then
+        -- reaches to the left of the start of the neume (letters included).
+        local obglyph, obink = '', 0
+        if pending_ob then
+          local shift = (nm.ob.gap + first_lsb) * scale - bracket_sep(kind, scale)
+          obglyph = nabc_bracket_glyph(kind, scale, "ob", shift)
+              .. pending_ob_spacing
+          obink = math.max(0, nm.ob.inkleft * scale - shift)
+          pending_ob = false
+          pending_ob_spacing = ''
+        end
+        if is_neume_mode and not emitted_any then
+          local ov = overflow_left * scale
+          if ov > 0 then
+            base = '\\kern -' .. sp(ov) .. obglyph .. base
+          else
+            base = obglyph .. base
+          end
+          if ov + obink > 0 then
+            base = '\\global\\gre@dimen@nabcleftoverflow=' .. sp(ov + obink) .. base
+          end
+        else
+          if is_neume_mode and overflow_left > 0 then
+            local overflow_sp = string.format("%.3f", overflow_left * scale)
+            base = '\\global\\gre@dimen@nabcleftoverflow=' .. overflow_sp .. 'sp'
+                .. '\\kern -' .. overflow_sp .. 'sp' .. base
+          end
+          if obglyph ~= '' then
+            base = '\\kern ' .. sp(obink) .. obglyph .. base
+          end
         end
         -- Communicate right-side significative letter width to TeX.
         -- In 'neume' + 'center' mode, the centering computation ignores
@@ -539,7 +715,29 @@ local gregallparse_neumes = function(str, kind, voice)
       end
     end
     ret = ret .. base
-    idx, ret = add_spacing(str, len, idx, ret)
+    emitted_any = true
+    end -- not bracket
+    if pending_ob then
+      -- Spacing after a pending opening bracket belongs between the
+      -- bracket and its neume, not before the bracket.
+      local spacing
+      idx, spacing = add_spacing(str, len, idx, '')
+      pending_ob_spacing = pending_ob_spacing .. spacing
+    else
+      idx, ret = add_spacing(str, len, idx, ret)
+    end
+  end
+  -- An opening bracket with no neume after it in this string (the bracketed
+  -- neume is in the next syllable): emitted on its own, at the font's own
+  -- position.
+  if pending_ob then
+    local obink = gregallmetrics[kind].ob.inkleft * scale
+    local obglyph = nabc_bracket_glyph(kind, scale, "ob", 0) .. pending_ob_spacing
+    if is_neume_mode and not emitted_any then
+      ret = ret .. '\\global\\gre@dimen@nabcleftoverflow=' .. sp(obink) .. obglyph
+    else
+      ret = ret .. '\\kern ' .. sp(obink) .. obglyph
+    end
   end
   return ret
 end
@@ -580,3 +778,4 @@ gregoriotex.print_nabc = print_nabc
 gregoriotex.init_nabc_font = init_font
 gregoriotex.nabc_font_tables = gregalltab
 gregoriotex.set_nabc_alignment = set_nabc_alignment
+gregoriotex.set_nabc_bracket_sep = set_nabc_bracket_sep

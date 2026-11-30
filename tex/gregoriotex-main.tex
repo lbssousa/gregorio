@@ -61,6 +61,13 @@
 % attribute recording a single nabc glyph's explicit hX pitch-code raise
 \newattribute\gre@attr@nabc@baseraise
 
+% attributes marking the nabc bracket glyphs, which have no advance width:
+% how far, in sp, the ink of an opening bracket (ob) reaches to the left of
+% its origin, and that of a closing bracket (cb) to the right.  The syllable
+% spacing (gregoriotex-syllable.lua) keeps neighbouring neumes clear of them.
+\newattribute\gre@attr@nabc@obreach
+\newattribute\gre@attr@nabc@cbreach
+
 % attribute for syllable tracking
 \newattribute\gre@attr@syllable@id
 

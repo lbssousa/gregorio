@@ -1468,12 +1468,22 @@ The trailing argument (\#3) is \emph{optional}: if omitted, the current horizont
 
 When \texttt{center} is combined with \texttt{neume} mode, both left-side and right-side significative letters are excluded from the centering calculation, so that the neume body is centered on the gabc glyph.
 
+Brackets around one or more neumes are written as neumes of their own in the nabc string: \texttt{ob} (opening) and \texttt{cb} (closing), e.g.\ \verb=(hi|obpecb)=, or across syllables \verb=(fg~|ob/pe~)= \ldots\ \verb=(ed..|cl-hecb)=.  They need a nabc font with \texttt{ob} and \texttt{cb} glyphs (otherwise they are omitted with a warning).  Like left-side significative letters, an opening bracket at the start of the descriptor is ignored by the \texttt{neume} alignment (space is reserved for it before the note) and counted by the \texttt{full} one.  The closing bracket never takes part in the alignment, but the syllable spacing keeps the neumes of the next syllable clear of it (and those of the previous syllable clear of an opening bracket).  The brackets are placed against the ink of the neume they enclose, not its advance width, at the distance set by \verb=\gresetnabcbracketsep=.
+
 \begin{argtable}
   \#1 & integer & (Optional) The nabc voice number: 1 = above staff, 2 = below staff.  If omitted, sets the default for all voices and clears any per-voice overrides.\\
   \#2 & \texttt{neume} & Align to the neume (basic glyph descriptor + prepunctis), ignoring significative letters.\\
   & \texttt{full} & Align to the entire complex glyph descriptor (default).\\
   \#3 & \texttt{left} & (Optional) Left-align the nabc neume with the gabc glyph (default).\\
   & \texttt{center} & Center the nabc neume on the gabc glyph.\\
+\end{argtable}
+
+\macroname{\textbackslash gresetnabcbracketsep}{\{\#1\}}{gregoriotex-nabc.tex}
+Sets the distance between the ink of a nabc bracket (\texttt{ob}, \texttt{cb}) and the ink of the neume it encloses, on both sides.  The brackets are placed against the ink of the neume, not its advance width, so the distance does not depend on the side bearings of the neume glyphs.  Any explicit spacing written between a bracket and its neume (e.g.\ \verb=ob/pe~=) is added to it.  The setting is global.
+
+\begin{argtable}
+  \#1 & \texttt{natural} & The font's own distance: that of the opening bracket glyph from its origin (default).\\
+  & dimension & The distance, e.g.\ \verb=0.15em= or \verb=2pt=.\\
 \end{argtable}
 
 \macroname{\textbackslash gresetnabcskipalterations}{[\#1]\{\#2\}}{gregoriotex-nabc.tex}
