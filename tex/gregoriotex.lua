@@ -102,6 +102,50 @@ local glyph_bottom_attr = luatexbase.attributes['gre@attr@glyph@bottom']
 local nabc_baseraise_attr = luatexbase.attributes['gre@attr@nabc@baseraise']
 local nabc_voice_attr = luatexbase.attributes['gre@attr@nabc@voice']
 
+local nabc_live = {}
+
+function nabc_live.collect_active(nabc_voices, order, side)
+  if next(nabc_voices) == nil then return {} end
+  local active = {}
+  local seen = {}
+  for _, v in ipairs(order) do
+    local vs = nabc_voices[v]
+    if vs and vs.side == side and not seen[v] then
+      active[#active + 1] = v
+      seen[v] = true
+    end
+  end
+  local extra = {}
+  for v, vs in pairs(nabc_voices) do
+    if vs.side == side and not seen[v] then
+      extra[#extra + 1] = v
+    end
+  end
+  if #extra > 1 then table.sort(extra) end
+  for _, v in ipairs(extra) do
+    active[#active + 1] = v
+  end
+  return active
+end
+
+function nabc_live.stack_rows(active, offsets, nabc_voices, sep_map, default_sep, clearance, inner_key, outer_key)
+  local prev = offsets[active[1]]
+  local total_added = 0
+  for idx = 2, #active do
+    local prev_vs = nabc_voices[active[idx - 1]]
+    local v = active[idx]
+    local vs = nabc_voices[v]
+    local nominal = sep_map[v] or default_sep
+    local row_overshoot = math.max(0,
+      prev_vs[inner_key] + vs[outer_key] + clearance - nominal)
+    local step = nominal + row_overshoot
+    prev = prev + step
+    offsets[v] = prev
+    total_added = total_added + step
+  end
+  return total_added
+end
+
 local alteration_type_attr = luatexbase.attributes['gre@attr@alteration@type']
 local alteration_pitch_attr = luatexbase.attributes['gre@attr@alteration@pitch']
 local alteration_id_attr = luatexbase.attributes['gre@attr@alteration@id']
@@ -764,7 +808,7 @@ local function compute_line_statistics(line, info)
       -- any inner \raise and bracket rule extents.
       elseif part == part_nabc or part == part_blnabc then
         local side = (part == part_nabc) and 'above' or 'below'
-        local v = has_attribute(n, nabc_voice_attr) or (part == part_nabc and 1 or 2)
+        local v = has_attribute(n, nabc_voice_attr) or (side == 'above' and 1 or 2)
         child_voice = v
         local vs = info.nabc_voices[v]
         if not vs then
@@ -789,15 +833,13 @@ local function compute_line_statistics(line, info)
         info.max_lyric_level = math.max(info.max_lyric_level,
             part - part_lyric_line_base)
       else
-        if has_attribute(n, glyph_top_attr) then
-          if info.glyph_top == nil or has_attribute(n, glyph_top_attr) > info.glyph_top then
-            info.glyph_top = has_attribute(n, glyph_top_attr)
-          end
+        local gt = has_attribute(n, glyph_top_attr)
+        if gt and (info.glyph_top == nil or gt > info.glyph_top) then
+          info.glyph_top = gt
         end
-        if has_attribute(n, glyph_bottom_attr) then
-          if info.glyph_bottom == nil or has_attribute(n, glyph_bottom_attr) < info.glyph_bottom then
-            info.glyph_bottom = has_attribute(n, glyph_bottom_attr)
-          end
+        local gb = has_attribute(n, glyph_bottom_attr)
+        if gb and (info.glyph_bottom == nil or gb < info.glyph_bottom) then
+          info.glyph_bottom = gb
         end
       end
       -- Checked unconditionally: this lives on the inner \raise'd box, not
@@ -1037,31 +1079,8 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
   local add = 0 -- with additional space
 
   local nabc_cfg = score_state.nabc()
-  local function collect_active(order, side)
-    local active = {}
-    local seen = {}
-    for _, v in ipairs(order) do
-      local vs = info.nabc_voices[v]
-      if vs and vs.side == side and not seen[v] then
-        active[#active + 1] = v
-        seen[v] = true
-      end
-    end
-    local extra = {}
-    for v, vs in pairs(info.nabc_voices) do
-      if vs.side == side and not seen[v] then
-        extra[#extra + 1] = v
-      end
-    end
-    table.sort(extra)
-    for _, v in ipairs(extra) do
-      active[#active + 1] = v
-    end
-    return active
-  end
-
-  local active_above = collect_active(nabc_cfg.above, 'above')
-  local active_below = collect_active(nabc_cfg.below, 'below')
+  local active_above = nabc_live.collect_active(info.nabc_voices, nabc_cfg.above, 'above')
+  local active_below = nabc_live.collect_active(info.nabc_voices, nabc_cfg.below, 'below')
   local has_above = #active_above > 0
   local has_below = #active_below > 0
 
@@ -1076,18 +1095,12 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
       'abovelinesnabcheight', staffline_distance)
     add = math.max(add, cur + additional_top_space_nabc + nabc_extra_bottom)
     nabc_raises[v1] = add
-    for idx = 2, #active_above do
-      local prev_vs = info.nabc_voices[active_above[idx - 1]]
-      local v = active_above[idx]
-      local vs = info.nabc_voices[v]
-      local nominal = nabc_cfg.voice_stack_sep[v]
-        or get_per_line_space('abovelinesnabcstackseparation')
-      local row_overshoot = math.max(0,
-        prev_vs.max_height + vs.max_depth + staffline_distance / 2 - nominal)
-      local step = nominal + row_overshoot
-      cur = cur + step
-      add = add + step
-      nabc_raises[v] = add
+    if #active_above > 1 then
+      local stack_added = nabc_live.stack_rows(active_above, nabc_raises, info.nabc_voices, nabc_cfg.voice_stack_sep,
+        get_per_line_space('abovelinesnabcstackseparation'), staffline_distance / 2,
+        'max_height', 'max_depth')
+      cur = cur + stack_added
+      add = add + stack_added
     end
     -- Room above topmost nabc row for a glyph pushed away from the staff by
     -- an hX code (and tall brackets/glyphs when multiple rows are stacked).
@@ -1137,16 +1150,10 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
       blnabc_lowers[v1] = get_per_line_space('belowlinesnabcheight')
         + additional_bottom_space_nabc + blnabc_extra_top
     end
-    for idx = 2, #active_below do
-      local prev_v = active_below[idx - 1]
-      local prev_vs = info.nabc_voices[prev_v]
-      local v = active_below[idx]
-      local vs = info.nabc_voices[v]
-      local nominal = nabc_cfg.voice_stack_sep[v]
-        or get_per_line_space('belowlinesnabcstackseparation')
-      local row_overshoot = math.max(0,
-        prev_vs.max_depth + vs.max_height + staffline_distance / 2 - nominal)
-      blnabc_lowers[v] = blnabc_lowers[prev_v] + nominal + row_overshoot
+    if #active_below > 1 then
+      nabc_live.stack_rows(active_below, blnabc_lowers, info.nabc_voices, nabc_cfg.voice_stack_sep,
+        get_per_line_space('belowlinesnabcstackseparation'), staffline_distance / 2,
+        'max_depth', 'max_height')
     end
     -- Room below bottommost blnabc row for a glyph pushed toward the lyrics
     -- by an hX code.
