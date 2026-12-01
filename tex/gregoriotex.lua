@@ -899,6 +899,10 @@ function score_state.set_nabc_stack_separation(seps)
   score_state.nabc_live.voice_stack_sep = seps or {}
 end
 
+function score_state.set_nabc_voice_stack_separation(voice, sp)
+  score_state.nabc_live.voice_stack_sep[voice] = sp
+end
+
 function score_state.nabc()
   return (score_state.saved and score_state.saved.nabc) or score_state.nabc_live
 end
@@ -2577,6 +2581,7 @@ gregoriotex.direct_gabc                  = direct_gabc
 gregoriotex.capture_score_state          = score_state.capture
 gregoriotex.set_nabc_placement           = score_state.set_nabc_placement
 gregoriotex.set_nabc_stack_separation    = score_state.set_nabc_stack_separation
+gregoriotex.set_nabc_voice_stack_separation = score_state.set_nabc_voice_stack_separation
 gregoriotex.var_brace_len                = var_brace_len
 gregoriotex.save_length                  = save_length
 gregoriotex.width_to_bp                  = width_to_bp

@@ -638,15 +638,11 @@ local gregallparse_neumes = function(str, kind, voice)
         -- In 'neume' + 'center' mode, the centering computation ignores
         -- this width so the neume glyph is centered on the GABC note
         -- group, mirroring the left-side exclusion.
-        local rdim = '\\gre@dimen@nabcrightoverflow@'
-            .. (voice == 1 and 'i' or 'ii')
+        local rval = '0sp'
         if is_neume_mode and overflow_right > 0 then
-          local rval = string.format("%.3f", overflow_right * scale)
-          base = base .. '\\global' .. rdim .. '='
-              .. rval .. 'sp'
-        else
-          base = base .. '\\global' .. rdim .. '=0sp'
+          rval = string.format("%.3f", overflow_right * scale) .. 'sp'
         end
+        base = base .. '\\gre@nabc@setrightoverflow{' .. voice .. '}{' .. rval .. '}'
       end
     end
     ret = ret .. base
@@ -705,8 +701,141 @@ local function set_nabc_alignment(mode, voice)
   end
 end
 
+local function trim(s)
+  return (s:gsub('^%s*(.-)%s*$', '%1'))
+end
+
+-- Parse a comma-separated list of 1-based NABC voice numbers, or 'auto'.
+-- Returns 'auto' or an array of integers, or (nil, err_msg) on error.
+local function parse_nabc_voice_list(str)
+  local s = trim(str or '')
+  if s == 'auto' then
+    return 'auto'
+  elseif s == '' then
+    return {}
+  end
+  local list = {}
+  local start = 1
+  while true do
+    local comma = s:find(',', start, true)
+    local item = trim(comma and s:sub(start, comma - 1) or s:sub(start))
+    if item == '' then
+      return nil, 'Empty voice entry in \\gresetnabclines list "' .. s .. '"'
+    end
+    if not item:match('^%d+$') then
+      return nil, 'Invalid voice number "' .. item .. '" in \\gresetnabclines (expected a positive integer)'
+    end
+    local v = tonumber(item)
+    if v < 1 then
+      return nil, 'Invalid voice number "' .. item .. '" in \\gresetnabclines (must be >= 1)'
+    end
+    list[#list + 1] = v
+    if not comma then break end
+    start = comma + 1
+  end
+  return list
+end
+
+local function check_nabc_lists(above_str, below_str)
+  local above, err_a = parse_nabc_voice_list(above_str)
+  if not above then return nil, nil, err_a end
+  local below, err_b = parse_nabc_voice_list(below_str)
+  if not below then return nil, nil, err_b end
+  local seen = {}
+  if type(above) == 'table' then
+    for _, v in ipairs(above) do
+      if seen[v] then
+        return nil, nil, 'Duplicate NABC voice ' .. v .. ' in \\gresetnabclines'
+      end
+      seen[v] = true
+    end
+  end
+  if type(below) == 'table' then
+    for _, v in ipairs(below) do
+      if seen[v] then
+        return nil, nil, 'Duplicate NABC voice ' .. v .. ' in \\gresetnabclines'
+      end
+      seen[v] = true
+    end
+  end
+  return above, below, nil
+end
+
+local function validate_nabc_lines(above_str, below_str)
+  local _, _, errmsg = check_nabc_lists(above_str, below_str)
+  if errmsg then
+    tex.sprint(catcode_at_letter, '\\gre@error{' .. errmsg .. '}')
+  end
+end
+
+local function resolve_nabc_lines(score_lines, max_voice, above_str, below_str)
+  local above, below, errmsg = check_nabc_lists(above_str, below_str)
+  if errmsg then
+    tex.sprint(catcode_at_letter, '\\gre@error{' .. errmsg .. '}')
+    return
+  end
+  local above_list, below_list
+  if above == 'auto' and below == 'auto' then
+    above_list, below_list = {}, {}
+    for v = 1, score_lines do
+      if v % 2 == 1 then
+        above_list[#above_list + 1] = v
+      else
+        below_list[#below_list + 1] = v
+      end
+    end
+  elseif above == 'auto' then
+    below_list = below
+    local taken = {}
+    for _, v in ipairs(below_list) do taken[v] = true end
+    above_list = {}
+    for v = 1, score_lines do
+      if not taken[v] then
+        above_list[#above_list + 1] = v
+      end
+    end
+  elseif below == 'auto' then
+    above_list = above
+    local taken = {}
+    for _, v in ipairs(above_list) do taken[v] = true end
+    below_list = {}
+    for v = 1, score_lines do
+      if not taken[v] then
+        below_list[#below_list + 1] = v
+      end
+    end
+  else
+    above_list = above
+    below_list = below
+  end
+
+  local side = {}
+  local highest = math.max(score_lines, max_voice)
+  for _, v in ipairs(above_list) do
+    side[v] = 1
+    if v > highest then highest = v end
+  end
+  for _, v in ipairs(below_list) do
+    side[v] = 2
+    if v > highest then highest = v end
+  end
+
+  gregoriotex.set_nabc_placement(above_list, below_list)
+
+  local cmds = {}
+  for v = 1, highest do
+    if v > max_voice then
+      cmds[#cmds + 1] = '\\gre@nabc@ensurevoice{' .. v .. '}'
+    end
+    cmds[#cmds + 1] = '\\gre@nabc@setside{' .. v .. '}{' .. (side[v] or 0) .. '}'
+  end
+  tex.sprint(catcode_at_letter, table.concat(cmds))
+end
+
 gregoriotex.parse_nabc = gregallparse_neumes
 gregoriotex.print_nabc = print_nabc
 gregoriotex.init_nabc_font = init_font
 gregoriotex.nabc_font_tables = gregalltab
 gregoriotex.set_nabc_alignment = set_nabc_alignment
+gregoriotex.validate_nabc_lines = validate_nabc_lines
+gregoriotex.resolve_nabc_lines = resolve_nabc_lines
