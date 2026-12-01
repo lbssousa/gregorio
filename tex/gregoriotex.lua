@@ -100,6 +100,7 @@ local endcenter   = 2
 local glyph_top_attr = luatexbase.attributes['gre@attr@glyph@top']
 local glyph_bottom_attr = luatexbase.attributes['gre@attr@glyph@bottom']
 local nabc_baseraise_attr = luatexbase.attributes['gre@attr@nabc@baseraise']
+local nabc_voice_attr = luatexbase.attributes['gre@attr@nabc@voice']
 
 local alteration_type_attr = luatexbase.attributes['gre@attr@alteration@type']
 local alteration_pitch_attr = luatexbase.attributes['gre@attr@alteration@pitch']
@@ -744,15 +745,10 @@ local function compute_line_statistics(line, info)
     info = {
       has_translation = false,
       has_alt = false,
-      has_nabc = false,
-      has_blnabc = false,
       max_lyric_level = 1,
       glyph_top = 7, -- e = \gre@pitch@dummy
       glyph_bottom = 7, -- e = \gre@pitch@dummy
-      nabc_baseraise_max = 0,
-      blnabc_baseraise_min = 0,
-      nabc_max_depth = 0,
-      blnabc_max_height = 0
+      nabc_voices = {}
     }
   end
   local function visit(list, voice)
@@ -763,23 +759,31 @@ local function compute_line_statistics(line, info)
         info.has_translation = true
       elseif part == part_alt then
         info.has_alt = true
-      -- Worst-case extent of each nabc row toward the staff -- depth for
-      -- nabc (the staff is below it), height for blnabc (above it).  This
-      -- is what adjust_additional_spaces measures to keep the row clear;
-      -- see nabc_overshoot there.  The nil guards matter: the traversal
-      -- descends into the tagged box, and the glue/kern nodes inside it
-      -- carry the same attribute but have no height/depth.
-      elseif part == part_nabc then
-        info.has_nabc = true
-        child_voice = 1
-        if n.depth and n.depth > info.nabc_max_depth then
-          info.nabc_max_depth = n.depth
+      -- Worst-case extent of each nabc row -- measured on the outer
+      -- part_nabc/part_blnabc box (voice == nil), which already includes
+      -- any inner \raise and bracket rule extents.
+      elseif part == part_nabc or part == part_blnabc then
+        local side = (part == part_nabc) and 'above' or 'below'
+        local v = has_attribute(n, nabc_voice_attr) or (part == part_nabc and 1 or 2)
+        child_voice = v
+        local vs = info.nabc_voices[v]
+        if not vs then
+          vs = {
+            side = side,
+            max_height = 0,
+            max_depth = 0,
+            baseraise_max = 0,
+            baseraise_min = 0,
+          }
+          info.nabc_voices[v] = vs
         end
-      elseif part == part_blnabc then
-        info.has_blnabc = true
-        child_voice = 2
-        if n.height and n.height > info.blnabc_max_height then
-          info.blnabc_max_height = n.height
+        if voice == nil then
+          if n.height and n.height > vs.max_height then
+            vs.max_height = n.height
+          end
+          if n.depth and n.depth > vs.max_depth then
+            vs.max_depth = n.depth
+          end
         end
       elseif part ~= nil and part > part_lyric_line_base + 1 then
         info.max_lyric_level = math.max(info.max_lyric_level,
@@ -798,18 +802,14 @@ local function compute_line_statistics(line, info)
       end
       -- Checked unconditionally: this lives on the inner \raise'd box, not
       -- the outer part_nabc/part_blnabc-tagged one; voice (inherited from
-      -- whichever of those wraps it) tells us which nabc line it's on.
-      -- Only the shift away from the staff is tracked per voice: nabc sits
-      -- above it, so an upward hX push (max) is what grows the row; blnabc
-      -- sits below, so a downward one (min) does.  The shift toward the
-      -- staff needs no accumulator -- it is already part of the glyph's
-      -- rendered extent, which nabc_overshoot measures directly.
+      -- whichever of those wraps it) tells us which nabc voice it belongs to.
+      -- Both upward (max) and downward (min) hX shifts are tracked per voice.
       local br = has_attribute(n, nabc_baseraise_attr)
-      if br then
-        if voice == 1 then
-          if br > info.nabc_baseraise_max then info.nabc_baseraise_max = br end
-        elseif voice == 2 then
-          if br < info.blnabc_baseraise_min then info.blnabc_baseraise_min = br end
+      if br and voice ~= nil then
+        local vs = info.nabc_voices[voice]
+        if vs then
+          if br > vs.baseraise_max then vs.baseraise_max = br end
+          if br < vs.baseraise_min then vs.baseraise_min = br end
         end
       end
       if n.id == hlist then
@@ -821,7 +821,7 @@ local function compute_line_statistics(line, info)
   end
 
   visit(line.head, nil)
-  debugmessage('compute_line_statistics', 'has_alt %s has_nabc %s has_translation %s glyph_top %s glyph_bottom %s', info.has_alt, info.has_nabc, info.has_translation, info.glyph_top, info.glyph_bottom)
+  debugmessage('compute_line_statistics', 'has_alt %s has_nabc %s has_translation %s glyph_top %s glyph_bottom %s', info.has_alt, next(info.nabc_voices) ~= nil, info.has_translation, info.glyph_top, info.glyph_bottom)
   return info
 end
 
@@ -859,8 +859,9 @@ local score_state = {
   -- reader knows the prefix; the others are spelled out in full.
   names = {
     space = {
-      'abovelinesnabcheight', 'abovelinesnabcraise', 'abovelinestextheight',
-      'abovelinestextraise', 'belowlinesnabcheight', 'noteadditionalspacelinestext',
+      'abovelinesnabcheight', 'abovelinesnabcraise', 'abovelinesnabcstackseparation',
+      'abovelinestextheight', 'abovelinestextraise', 'belowlinesnabcheight',
+      'belowlinesnabcstackseparation', 'noteadditionalspacelinestext',
       'lyricstackseparation', 'spaceabovelines', 'spacebeneathtext', 'spacelinestext',
       'translationheight',
     },
@@ -880,7 +881,27 @@ local score_state = {
       'gre@annotationfollowsinitial',
     },
   },
+  -- Live NABC placement (staff-outward order) and per-voice stack separation
+  -- overrides; defaults match legacy 1-above / 2-below behavior.
+  nabc_live = {
+    above = { 1 },
+    below = { 2 },
+    voice_stack_sep = {},
+  },
 }
+
+function score_state.set_nabc_placement(above, below)
+  score_state.nabc_live.above = above or {}
+  score_state.nabc_live.below = below or {}
+end
+
+function score_state.set_nabc_stack_separation(seps)
+  score_state.nabc_live.voice_stack_sep = seps or {}
+end
+
+function score_state.nabc()
+  return (score_state.saved and score_state.saved.nabc) or score_state.nabc_live
+end
 
 --- Copy the score state a snippet's box is about to take away with it.
 function score_state.capture()
@@ -892,6 +913,16 @@ function score_state.capture()
     end
     saved[kind] = values
   end
+  local function copy_table(t)
+    local c = {}
+    for k, v in pairs(t) do c[k] = v end
+    return c
+  end
+  saved.nabc = {
+    above = copy_table(score_state.nabc_live.above),
+    below = copy_table(score_state.nabc_live.below),
+    voice_stack_sep = copy_table(score_state.nabc_live.voice_stack_sep),
+  }
   score_state.saved = saved
 end
 
@@ -1001,27 +1032,73 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
   local cur = 0 -- vertical position without any additional space
   local add = 0 -- with additional space
 
-  -- Room above nabc for a glyph pushed away from the staff by an hX code.
-  local nabc_baseraise_extra_top = math.max(0, info.nabc_baseraise_max)
+  local nabc_cfg = score_state.nabc()
+  local function collect_active(order, side)
+    local active = {}
+    local seen = {}
+    for _, v in ipairs(order) do
+      local vs = info.nabc_voices[v]
+      if vs and vs.side == side and not seen[v] then
+        active[#active + 1] = v
+        seen[v] = true
+      end
+    end
+    local extra = {}
+    for v, vs in pairs(info.nabc_voices) do
+      if vs.side == side and not seen[v] then
+        extra[#extra + 1] = v
+      end
+    end
+    table.sort(extra)
+    for _, v in ipairs(extra) do
+      active[#active + 1] = v
+    end
+    return active
+  end
 
-  local nabc_raise = 0
-  if info.has_nabc then
+  local active_above = collect_active(nabc_cfg.above, 'above')
+  local active_below = collect_active(nabc_cfg.below, 'below')
+  local has_above = #active_above > 0
+  local has_below = #active_below > 0
+
+  local nabc_raises = {}
+  if has_above then
+    local v1 = active_above[1]
+    local vs1 = info.nabc_voices[v1]
     if not staff_zeroed then
       cur = cur + get_per_line_space('abovelinesnabcraise')
     end
-    local nabc_extra_bottom = nabc_overshoot(info.nabc_max_depth,
+    local nabc_extra_bottom = nabc_overshoot(vs1.max_depth,
       'abovelinesnabcheight', staffline_distance)
     add = math.max(add, cur + additional_top_space_nabc + nabc_extra_bottom)
-    nabc_raise = add
-    cur = cur + get_per_line_space('abovelinesnabcheight') + nabc_baseraise_extra_top
-    add = add + get_per_line_space('abovelinesnabcheight') + nabc_baseraise_extra_top
-  elseif info.has_blnabc and staff_zeroed then
+    nabc_raises[v1] = add
+    for idx = 2, #active_above do
+      local prev_vs = info.nabc_voices[active_above[idx - 1]]
+      local v = active_above[idx]
+      local vs = info.nabc_voices[v]
+      local nominal = nabc_cfg.voice_stack_sep[v]
+        or get_per_line_space('abovelinesnabcstackseparation')
+      local row_overshoot = math.max(0,
+        prev_vs.max_height + vs.max_depth + staffline_distance / 2 - nominal)
+      local step = nominal + row_overshoot
+      cur = cur + step
+      add = add + step
+      nabc_raises[v] = add
+    end
+    -- Room above topmost nabc row for a glyph pushed away from the staff by
+    -- an hX code (and tall brackets/glyphs when multiple rows are stacked).
+    local top_vs = info.nabc_voices[active_above[#active_above]]
+    local nabc_baseraise_extra_top = math.max(0, top_vs.baseraise_max)
+    local top_reserve = get_per_line_space('abovelinesnabcheight') + nabc_baseraise_extra_top
+    if #active_above > 1 then
+      top_reserve = math.max(top_reserve, top_vs.max_height + staffline_distance / 2)
+    end
+    cur = cur + top_reserve
+    add = add + top_reserve
+  elseif has_below and staff_zeroed then
     -- When only blnabc is visible and the staff is collapsed, treat it
     -- like nabc for stacking: reserve abovelinesnabcheight in the chain
-    -- so that above-lines text sits at the proper distance.  Without this,
-    -- the alt-text→blnabc gap would be much larger than alt-text→nabc
-    -- because belowlinesnabcheight (which normally pushes blnabc below
-    -- the staff) is significantly bigger than abovelinesnabcheight.
+    -- so that above-lines text sits at the proper distance.
     cur = cur + get_per_line_space('abovelinesnabcheight')
     add = add + get_per_line_space('abovelinesnabcheight')
   end
@@ -1039,29 +1116,38 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
   add = math.max(add, cur + additional_top_space)
   local height_increase = add - get_per_line_space('spaceabovelines')
 
-  -- Mirror of nabc_extra_bottom above, for the staff blnabc hangs under.
-  -- The clearance is half of what the above-lines side asks for because
-  -- belowlinesnabcheight is a far more generous nominal gap than
-  -- abovelinesnabcheight: holding back a full staffline_distance there
-  -- pushed the row away from an already-comfortable staff.
-  local blnabc_extra_top = nabc_overshoot(info.blnabc_max_height,
-    'belowlinesnabcheight', staffline_distance/2)
-  -- Room below blnabc for a glyph pushed toward the lyrics by an hX code.
-  local blnabc_baseraise_extra_bottom = math.max(0, -info.blnabc_baseraise_min)
-
-  local blnabc_lower = 0
-  if info.has_blnabc then
-    if staff_zeroed and not info.has_nabc then
+  local blnabc_lowers = {}
+  local blnabc_baseraise_extra_bottom = 0
+  if has_below then
+    local v1 = active_below[1]
+    local vs1 = info.nabc_voices[v1]
+    -- Mirror of nabc_extra_bottom above, for the staff blnabc hangs under.
+    local blnabc_extra_top = nabc_overshoot(vs1.max_height,
+      'belowlinesnabcheight', staffline_distance / 2)
+    if staff_zeroed and not has_above then
       -- When only blnabc is visible and the staff is collapsed, don't
       -- push blnabc down: it already sits at the same TeX base position
       -- as nabc (both raised by spacelinestext when staffheight=0).
-      blnabc_lower = 0
+      blnabc_lowers[v1] = 0
     else
-      -- Low notes push blnabc down too, same as they already push nabc up
-      -- above the staff -- otherwise blnabc would stay put while the note
-      -- underneath it keeps dropping.
-      blnabc_lower = get_per_line_space('belowlinesnabcheight') + additional_bottom_space_nabc + blnabc_extra_top
+      blnabc_lowers[v1] = get_per_line_space('belowlinesnabcheight')
+        + additional_bottom_space_nabc + blnabc_extra_top
     end
+    for idx = 2, #active_below do
+      local prev_v = active_below[idx - 1]
+      local prev_vs = info.nabc_voices[prev_v]
+      local v = active_below[idx]
+      local vs = info.nabc_voices[v]
+      local nominal = nabc_cfg.voice_stack_sep[v]
+        or get_per_line_space('belowlinesnabcstackseparation')
+      local row_overshoot = math.max(0,
+        prev_vs.max_depth + vs.max_height + staffline_distance / 2 - nominal)
+      blnabc_lowers[v] = blnabc_lowers[prev_v] + nominal + row_overshoot
+    end
+    -- Room below bottommost blnabc row for a glyph pushed toward the lyrics
+    -- by an hX code.
+    local bot_vs = info.nabc_voices[active_below[#active_below]]
+    blnabc_baseraise_extra_bottom = math.max(0, -bot_vs.baseraise_min)
   end
   -- the depth of the additional lyric lines below the main one
   local lyric_stack_extra = 0
@@ -1071,8 +1157,9 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
 
   -- Skip additional_bottom_space here if blnabc already carries it above,
   -- so a low note doesn't push the lyrics down twice.
-  local lyrics_lower = blnabc_lower + extra_space_lines_text + blnabc_baseraise_extra_bottom
-  if not info.has_blnabc or (staff_zeroed and not info.has_nabc) then
+  local bottom_blnabc_lower = has_below and blnabc_lowers[active_below[#active_below]] or 0
+  local lyrics_lower = bottom_blnabc_lower + extra_space_lines_text + blnabc_baseraise_extra_bottom
+  if not has_below or (staff_zeroed and not has_above) then
     lyrics_lower = lyrics_lower + additional_bottom_space
   end
   -- the translation sits below the whole stack of lyric lines
@@ -1085,9 +1172,9 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
   -- \gre@staffdimensions@reevaluate), adjust the annotation position so it
   -- sits at the correct distance from the lyrics/initial.
   local annotation_correction = 0
-  if staff_zeroed and info.has_blnabc and info.has_nabc then
+  if staff_zeroed and has_below and has_above then
     annotation_correction = -get_per_line_space('belowlinesnabcheight')
-  elseif info.has_blnabc and not staff_zeroed
+  elseif has_below and not staff_zeroed
       and score_state.flag('gre@annotationfollowsinitial') then
     -- The annotation is placed relative to the top line of the staff, the
     -- initial relative to the lyrics.  The below-lines NABC pushes the lyrics
@@ -1130,8 +1217,10 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
         child.shift = child.shift - alt_raise
         changed = true
       elseif child_part_attr == part_nabc then
-        debugmessage('adjust_additional_spaces', 'shift nabc up by %spt', nabc_raise/2^16)
-        child.shift = child.shift - nabc_raise
+        local v = has_attribute(child, nabc_voice_attr) or 1
+        local r = nabc_raises[v] or 0
+        debugmessage('adjust_additional_spaces', 'shift nabc voice %d up by %spt', v, r/2^16)
+        child.shift = child.shift - r
         changed = true
       elseif child_part_attr == part_stafflines then
         debugmessage('adjust_additional_spaces', 'increase height by %spt', height_increase/2^16)
@@ -1147,8 +1236,10 @@ local function adjust_additional_spaces(line, info, linenum, prev_stack_extra)
           changed = true
         end
       elseif child_part_attr == part_blnabc then
-        debugmessage('adjust_additional_spaces', 'shift below-lines nabc down by %spt', blnabc_lower/2^16)
-        child.shift = child.shift + blnabc_lower
+        local v = has_attribute(child, nabc_voice_attr) or 2
+        local l = blnabc_lowers[v] or 0
+        debugmessage('adjust_additional_spaces', 'shift below-lines nabc voice %d down by %spt', v, l/2^16)
+        child.shift = child.shift + l
         changed = true
       elseif child_part_attr == part_lyrics or child_part_attr == part_initial then
         debugmessage('adjust_additional_spaces', 'shift lyrics/initial down by %spt', lyrics_lower/2^16)
@@ -2484,6 +2575,8 @@ gregoriotex.def_symbol                   = def_symbol
 gregoriotex.font_size                    = font_size
 gregoriotex.direct_gabc                  = direct_gabc
 gregoriotex.capture_score_state          = score_state.capture
+gregoriotex.set_nabc_placement           = score_state.set_nabc_placement
+gregoriotex.set_nabc_stack_separation    = score_state.set_nabc_stack_separation
 gregoriotex.var_brace_len                = var_brace_len
 gregoriotex.save_length                  = save_length
 gregoriotex.width_to_bp                  = width_to_bp

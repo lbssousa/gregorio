@@ -50,6 +50,7 @@ local part_notes = 10
 local part_penalty = 11
 -- the part of additional lyric line lev is part_lyric_line_base + lev
 local part_lyric_line_base = gregoriotex.part_lyric_line_base
+local nabc_voice_attr = luatexbase.attributes['gre@attr@nabc@voice']
 
 local note_type_attr = luatexbase.attributes['gre@attr@note@type']
 local note_type_mora = 1
@@ -396,11 +397,14 @@ end
 --- data structure more convenient for downstream processing.
 --- @param head node The head of the list to be processed.
 --- @return node The head of the processed list.
+-- Sorted list of NABC voice numbers present in the current score list,
+-- populated by scan_syllables.
+local nabc_voices = {}
+
 local function scan_syllables(head)
   for _, cur in pairs(syllables) do
     cur.first_note = nil
-    cur.nabc = nil
-    cur.blnabc = nil
+    cur.nabc_boxes = {}
     if cur.levels ~= nil then
       for _, cl in pairs(cur.levels) do
         cl.text = nil
@@ -408,6 +412,7 @@ local function scan_syllables(head)
     end
   end
   local custos_width, prev_sid
+  local nabc_voices_seen = {}
   local function visit(head)
     for n in node.traverse(head) do
       if n.id == disc then
@@ -448,13 +453,12 @@ local function scan_syllables(head)
               cur.first_note = n
             end
             cur.last_note = n
-          elseif part == part_nabc then
-            -- Zero-width box holding the NABC neumes of voice 1 (above the
-            -- staff); emitted once per syllable at its first glyph.
-            cur.nabc = n
-          elseif part == part_blnabc then
-            -- Same, for voice 2 (below the staff).
-            cur.blnabc = n
+          elseif part == part_nabc or part == part_blnabc then
+            -- Zero-width box holding the NABC neumes of one voice; emitted
+            -- once per syllable at its first glyph.
+            local v = has_attribute(n, nabc_voice_attr) or (part == part_nabc and 1 or 2)
+            cur.nabc_boxes[v] = n
+            nabc_voices_seen[v] = true
           elseif part ~= nil and part >= part_lyric_line_base + 2 then
             level_store(cur, part - part_lyric_line_base).text = n
           elseif skip_type == skip_type_before_text then
@@ -495,6 +499,11 @@ local function scan_syllables(head)
     end
   end
   visit(head)
+  nabc_voices = {}
+  for v in pairs(nabc_voices_seen) do
+    nabc_voices[#nabc_voices + 1] = v
+  end
+  table.sort(nabc_voices)
 end
 
 --- Calculate how much the beginning of a syllable's notes should be
@@ -559,7 +568,6 @@ end
 -- spacing functions below keep at least nabcintersyllablemingap
 -- between the NABC neumes of consecutive syllables in the same voice
 -- (issue #1715).
-local nabc_voices = {'nabc', 'blnabc'}
 
 --- Find how far the ink of the NABC brackets in a box reaches, relative to the
 --- beginning of the box's content.
@@ -599,10 +607,10 @@ end
 
 --- Get the right edge of a syllable's NABC neumes, relative to the end of the syllable.
 --- @param syl table The syllable.
---- @param voice string The NABC voice ('nabc' or 'blnabc').
+--- @param voice number The 1-based NABC voice number.
 --- @return int The right edge, in sp (usually negative).
 local function get_nabc_end(syl, voice)
-  local box = syl[voice]
+  local box = syl.nabc_boxes[voice]
   local content_end = node.dimensions(box.head)
   local _, cb_end = get_nabc_bracket_reach(box)
   if cb_end and cb_end > content_end then content_end = cb_end end
@@ -611,10 +619,10 @@ end
 
 --- Get the left edge of a syllable's NABC neumes, relative to the beginning of the syllable.
 --- @param syl table The syllable.
---- @param voice string The NABC voice ('nabc' or 'blnabc').
+--- @param voice number The 1-based NABC voice number.
 --- @return int The left edge, in sp.
 local function get_nabc_begin(syl, voice)
-  local box = syl[voice]
+  local box = syl.nabc_boxes[voice]
   local begin = node.dimensions(syl.first, box)
   local ob_begin = get_nabc_bracket_reach(box)
   if ob_begin and ob_begin < 0 then begin = begin + ob_begin end
@@ -636,11 +644,12 @@ local function get_bar_nabc_end_shift(prev, cur, next, prev_skip, cur_end)
   for _, voice in ipairs(nabc_voices) do
     -- Bar syllables normally carry no NABC of their own; if this one
     -- does, its neumes are not taken into account.
-    if prev[voice] ~= nil and next[voice] ~= nil and cur[voice] == nil then
+    if prev.nabc_boxes[voice] ~= nil and next.nabc_boxes[voice] ~= nil
+        and cur.nabc_boxes[voice] == nil then
       local prev_nabc_end = get_nabc_end(prev, voice) + prev_skip
       local next_nabc_begin = cur_end + get_nabc_begin(next, voice)
-      debugmessage('barspacing', 'previous %s end: %fpt', voice, prev_nabc_end/2^16)
-      debugmessage('barspacing', 'next %s begin: %fpt', voice, next_nabc_begin/2^16)
+      debugmessage('barspacing', 'previous nabc voice %d end: %fpt', voice, prev_nabc_end/2^16)
+      debugmessage('barspacing', 'next nabc voice %d begin: %fpt', voice, next_nabc_begin/2^16)
       local shift = prev_nabc_end + cur.settings.nabcintersyllablemingap - next_nabc_begin
       end_shift = end_shift and math.max(end_shift, shift) or shift
     end
@@ -746,7 +755,7 @@ local function nabc_bracket_heights()
   if not ob_attr or not cb_attr then return end
   local sids = {}
   for sid, syl in pairs(syllables) do
-    if syl.nabc or syl.blnabc then sids[#sids + 1] = sid end
+    if syl.nabc_boxes and next(syl.nabc_boxes) ~= nil then sids[#sids + 1] = sid end
   end
   table.sort(sids)
 
@@ -836,7 +845,7 @@ local function nabc_bracket_heights()
       end
     end
     for _, sid in ipairs(sids) do
-      local box = syllables[sid][voice]
+      local box = syllables[sid].nabc_boxes[voice]
       if box and box.head then
         local y = -box.shift
         walk(box.head, y, {{box = box, y = y}}, syllables[sid].settings)
@@ -1007,11 +1016,11 @@ local function adjust_syllablefinalskip(cur, next)
   -- nabcintersyllablemingap between the end of this syllable's neumes
   -- and the start of the next syllable's.
   for _, voice in ipairs(nabc_voices) do
-    if cur[voice] ~= nil and next[voice] ~= nil then
+    if cur.nabc_boxes[voice] ~= nil and next.nabc_boxes[voice] ~= nil then
       local nabc_distance = get_nabc_begin(next, voice) - get_nabc_end(cur, voice)
-      debugmessage('syllablespacing', '  %s distance = %s', voice, glue_to_string(nabc_distance))
+      debugmessage('syllablespacing', '  nabc voice %d distance = %s', voice, glue_to_string(nabc_distance))
       local min_nabc_shift = glue_add(cur.settings.nabcintersyllablemingap, -nabc_distance)
-      debugmessage('syllablespacing', '  min %s shift = %s', voice, glue_to_string(min_nabc_shift))
+      debugmessage('syllablespacing', '  min nabc voice %d shift = %s', voice, glue_to_string(min_nabc_shift))
       min_shift = glue_max(min_shift, min_nabc_shift)
     end
   end
