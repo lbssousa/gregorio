@@ -285,10 +285,10 @@
 % Internal helpers for horizontal alignment (called from \gresetnabcalignment)
 \def\gre@setnabchalign@all#1{%
   \global\gre@count@nabc@default@halign=#1\relax
-  \gre@count@nabc@loop=1\relax
-  \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@maxvoice\else
-    \global\csname gre@nabc@voice@\the\gre@count@nabc@loop @halign\endcsname=#1\relax
+  \gre@count@nabc@loop=0\relax
+  \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@maxvoice\relax
     \advance\gre@count@nabc@loop by 1\relax
+    \global\csname gre@nabc@voice@\the\gre@count@nabc@loop @halign\endcsname=#1\relax
   \repeat
 }%
 \def\gre@setnabchalign@global[#1]{%
@@ -323,10 +323,10 @@
   \else
     \global\gre@nabc@default@skipalterationsfalse
   \fi
-  \gre@count@nabc@loop=1\relax
-  \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@maxvoice\else
-    \global\expandafter\def\csname gre@nabc@voice@\the\gre@count@nabc@loop @skipalterations\endcsname{#1}%
+  \gre@count@nabc@loop=0\relax
+  \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@maxvoice\relax
     \advance\gre@count@nabc@loop by 1\relax
+    \global\expandafter\def\csname gre@nabc@voice@\the\gre@count@nabc@loop @skipalterations\endcsname{#1}%
   \repeat
 }%
 \def\gre@setnabcskipalterations@global#1{%
@@ -371,15 +371,15 @@
 % Flush pending NABC neumes for elements without glyphs (empty GABC snippet)
 \def\GreFlushNABC{%
   \ifnum\gre@count@nabc@maxvoice>0\relax
-    \gre@count@nabc@loop=1\relax
-    \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@maxvoice\else
+    \gre@count@nabc@loop=0\relax
+    \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@maxvoice\relax
+      \advance\gre@count@nabc@loop by 1\relax
       \csname gre@nabc@voice@\the\gre@count@nabc@loop @pre\endcsname
-      \advance\gre@count@nabc@loop by 1\relax
     \repeat
-    \gre@count@nabc@loop=1\relax
-    \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@maxvoice\else
-      \csname gre@nabc@voice@\the\gre@count@nabc@loop @emit\endcsname
+    \gre@count@nabc@loop=0\relax
+    \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@maxvoice\relax
       \advance\gre@count@nabc@loop by 1\relax
+      \csname gre@nabc@voice@\the\gre@count@nabc@loop @emit\endcsname
     \repeat
   \fi
   \gre@nabc@flush@deferred@halign
@@ -391,25 +391,25 @@
 \def\gre@nabc@sync@stacksep{%
   \directlua{gregoriotex.set_nabc_stack_separation({})}%
   \ifnum\gre@count@nabc@maxvoice>0\relax
-    \gre@count@nabc@loop=1\relax
-    \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@maxvoice\else
+    \gre@count@nabc@loop=0\relax
+    \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@maxvoice\relax
+      \advance\gre@count@nabc@loop by 1\relax
       \edef\gre@nabc@temp@sep{\csname gre@nabc@voice@\the\gre@count@nabc@loop @stacksep\endcsname}%
       \ifx\gre@nabc@temp@sep\gre@nabc@empty\else
         \gre@dimen@temp@one=\gre@nabc@temp@sep\relax
         \directlua{gregoriotex.set_nabc_voice_stack_separation(\the\gre@count@nabc@loop, \number\gre@dimen@temp@one)}%
       \fi
-      \advance\gre@count@nabc@loop by 1\relax
     \repeat
   \fi
 }%
 
 \def\GreScoreNABCLines#1{%
   \global\gre@count@nabc@scorelines=#1\relax
-  \gre@count@nabc@loop=1\relax
-  \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@scorelines\else
+  \gre@count@nabc@loop=0\relax
+  \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@scorelines\relax
+    \advance\gre@count@nabc@loop by 1\relax
     \gre@nabc@ensurevoice{\the\gre@count@nabc@loop}%
     \gre@nabc@ensurefont{\the\gre@count@nabc@loop}%
-    \advance\gre@count@nabc@loop by 1\relax
   \repeat
   \directlua{gregoriotex.resolve_nabc_lines(#1, \the\gre@count@nabc@maxvoice,
     "\luaescapestring{\gre@nabc@above@spec}",

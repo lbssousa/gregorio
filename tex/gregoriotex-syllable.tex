@@ -93,19 +93,19 @@
   % voice's hbox is at position P + total_kern so that neumes align
   % correctly with the GABC note regardless of other voices' overflow.
   \ifnum\gre@count@nabc@maxvoice>0\relax%
-    \gre@count@nabc@loop=1\relax%
-    \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@maxvoice\else%
-      \csname gre@nabc@voice@\the\gre@count@nabc@loop @pre\endcsname%
+    \gre@count@nabc@loop=0\relax%
+    \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@maxvoice\relax%
       \advance\gre@count@nabc@loop by 1\relax%
+      \csname gre@nabc@voice@\the\gre@count@nabc@loop @pre\endcsname%
     \repeat%
     % Ensure nabcleftoverflow holds the max for text alignment adjustment.
     \ifdim\gre@dimen@nabckernemitted>\gre@dimen@nabcleftoverflow\relax%
       \global\gre@dimen@nabcleftoverflow=\gre@dimen@nabckernemitted\relax%
     \fi%
-    \gre@count@nabc@loop=1\relax%
-    \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@maxvoice\else%
-      \csname gre@nabc@voice@\the\gre@count@nabc@loop @emit\endcsname%
+    \gre@count@nabc@loop=0\relax%
+    \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@maxvoice\relax%
       \advance\gre@count@nabc@loop by 1\relax%
+      \csname gre@nabc@voice@\the\gre@count@nabc@loop @emit\endcsname%
     \repeat%
   \fi%
   % Track element advance for deferred center alignment.
@@ -412,14 +412,14 @@
 % be preserved when notes are invisible to prevent NABC neume overlap.
 \def\gre@check@nabc@needsspacing{%
   \gre@nabc@needsspacingfalse
-  \gre@count@nabc@loop=1\relax
-  \loop\ifnum\gre@count@nabc@loop>\gre@count@nabc@maxvoice\else
+  \gre@count@nabc@loop=0\relax
+  \loop\ifnum\gre@count@nabc@loop<\gre@count@nabc@maxvoice\relax
+    \advance\gre@count@nabc@loop by 1\relax
     \ifnum\csname gre@nabc@voice@\the\gre@count@nabc@loop @side\endcsname>0\relax
       \ifnum\csname gre@nabc@voice@\the\gre@count@nabc@loop @visible\endcsname=1\relax
         \gre@nabc@needsspacingtrue
       \fi
     \fi
-    \advance\gre@count@nabc@loop by 1\relax
   \repeat
 }%
 

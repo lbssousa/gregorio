@@ -881,12 +881,12 @@
     \global\expandafter\def\csname gre@nabc@voice@#1@halignpending\endcsname{0}%
     % Clear global pending flag when no voice remains pending.
     \global\gre@nabc@halign@pendingfalse
-    \gre@count@temp@one=1\relax
-    \loop\ifnum\gre@count@temp@one>\gre@count@nabc@maxvoice\else
+    \gre@count@temp@one=0\relax
+    \loop\ifnum\gre@count@temp@one<\gre@count@nabc@maxvoice\relax
+      \advance\gre@count@temp@one by 1\relax
       \ifnum\csname gre@nabc@voice@\the\gre@count@temp@one @halignpending\endcsname=1\relax
         \global\gre@nabc@halign@pendingtrue
       \fi
-      \advance\gre@count@temp@one by 1\relax
     \repeat
   \fi
 }%
@@ -894,10 +894,10 @@
 % Flush all deferred center-aligned NABC voices.
 \def\gre@nabc@flush@deferred@halign{%
   \ifgre@nabc@halign@pending
-    \gre@count@nabc@halign@loop=1\relax
-    \loop\ifnum\gre@count@nabc@halign@loop>\gre@count@nabc@maxvoice\else
-      \gre@nabc@flush@deferred@voice{\the\gre@count@nabc@halign@loop}%
+    \gre@count@nabc@halign@loop=0\relax
+    \loop\ifnum\gre@count@nabc@halign@loop<\gre@count@nabc@maxvoice\relax
       \advance\gre@count@nabc@halign@loop by 1\relax
+      \gre@nabc@flush@deferred@voice{\the\gre@count@nabc@halign@loop}%
     \repeat
   \fi
 }%

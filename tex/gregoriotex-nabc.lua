@@ -720,14 +720,14 @@ local function parse_nabc_voice_list(str)
     local comma = s:find(',', start, true)
     local item = trim(comma and s:sub(start, comma - 1) or s:sub(start))
     if item == '' then
-      return nil, 'Empty voice entry in \\gresetnabclines list "' .. s .. '"'
+      return nil, 'Empty voice entry in \\protect\\gresetnabclines\\space list "' .. s .. '"'
     end
     if not item:match('^%d+$') then
-      return nil, 'Invalid voice number "' .. item .. '" in \\gresetnabclines (expected a positive integer)'
+      return nil, 'Invalid voice number "' .. item .. '" in \\protect\\gresetnabclines\\space (expected a positive integer)'
     end
     local v = tonumber(item)
     if v < 1 then
-      return nil, 'Invalid voice number "' .. item .. '" in \\gresetnabclines (must be >= 1)'
+      return nil, 'Invalid voice number "' .. item .. '" in \\protect\\gresetnabclines\\space (must be >= 1)'
     end
     list[#list + 1] = v
     if not comma then break end
@@ -745,7 +745,7 @@ local function check_nabc_lists(above_str, below_str)
   if type(above) == 'table' then
     for _, v in ipairs(above) do
       if seen[v] then
-        return nil, nil, 'Duplicate NABC voice ' .. v .. ' in \\gresetnabclines'
+        return nil, nil, 'Duplicate NABC voice ' .. v .. ' in \\protect\\gresetnabclines'
       end
       seen[v] = true
     end
@@ -753,7 +753,7 @@ local function check_nabc_lists(above_str, below_str)
   if type(below) == 'table' then
     for _, v in ipairs(below) do
       if seen[v] then
-        return nil, nil, 'Duplicate NABC voice ' .. v .. ' in \\gresetnabclines'
+        return nil, nil, 'Duplicate NABC voice ' .. v .. ' in \\protect\\gresetnabclines'
       end
       seen[v] = true
     end
